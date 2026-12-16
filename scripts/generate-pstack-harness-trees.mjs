@@ -20,6 +20,8 @@ const README = `# pstack harness tree
 
 This folder is generated from \`pstack/skills\`, \`pstack/agents\`, \`pstack/${GUIDE}\`, \`pstack/${ADAPTER}\`, \`pstack/README.md\`, \`pstack/LICENSE\`, and \`pstack/plugin.json\`. Do not edit it by hand.
 
+Codex installs [codex/](./codex/docs/harness/codex.md), generated with the Codex adapter in pstack/docs/harness/.
+
 Cursor uses \`pstack/\` directly, and Claude Code installs \`${TREE}/\`. The tree leaves out the rest of \`pstack/\`, such as \`pstack/automations\` and \`pstack/assets\`. A relative link to a pstack file that the tree leaves out points at that file on GitHub \`main\` instead.
 
 After editing those sources, run \`${COMMAND}\` from the repository root and commit the result.
@@ -115,13 +117,13 @@ function has(files, path) {
   return files.has(path) || [...files.keys()].some((key) => key.startsWith(`${path}/`));
 }
 
-function render() {
+function render(tree) {
   // Skills read the adapter, the guide, and the README at runtime, so Claude Code never fetches them.
   const copies = [
     ...walk(SKILLS),
     ...walk(join(PSTACK, "agents")),
     ...walk(join(PSTACK, GUIDE)),
-    join(PSTACK, ADAPTER),
+    join(PSTACK, `docs/harness/${tree}.md`),
     join(PSTACK, "README.md"),
   ];
   const files = new Map(copies.map((path) => [relative(PSTACK, path), file(path)]));
@@ -131,10 +133,10 @@ function render() {
   for (const [skill, { wrap }] of classes) {
     const path = `skills/${skill}/SKILL.md`;
     const text = files.get(path).bytes.toString("utf8");
-    if (wrap) files.get(path).bytes = Buffer.from(text.replace(/^(# .*)\n+/m, `$1\n\n${line}\n\n`));
+    if (tree === TREE && wrap) files.get(path).bytes = Buffer.from(text.replace(/^(# .*)\n+/m, `$1\n\n${line}\n\n`));
   }
   files.set("LICENSE", file(join(PSTACK, "LICENSE")));
-  for (const manifest of MANIFESTS) files.set(manifest, file(join(PSTACK, "plugin.json")));
+  for (const manifest of tree === TREE ? MANIFESTS : ["plugin.json"]) files.set(manifest, file(join(PSTACK, "plugin.json")));
   for (const [path, entry] of files) {
     if (!path.endsWith(".md")) continue;
     const text = entry.bytes.toString("utf8").replace(LINK, (link, href) => {
@@ -148,17 +150,44 @@ function render() {
   return files;
 }
 
-// Claude Code installs only the tree, so a relative link that works from pstack/ has to work inside the tree too.
-// Links to pstack files that the tree leaves out already point at GitHub, so a failure here is a link that leaves pstack/.
-const files = render();
+function codexFiles() {
+  const files = render("codex");
+  const add = (path, text) => files.set(path, { bytes: Buffer.from(text), executable: false });
+  // Shipping instructions may also be read directly by a worker.
+  for (const name of ["shipping", "opening-a-pr", "babysit", "autopilot-full"]) {
+    const path = `skills/poteto-mode/playbooks/${name}.md`;
+    const gate = "Codex: use this as a manual checklist only. Ignore automatic pushes, PRs, merges and monitoring. " +
+      "Require explicit user approval for each consequential action and target.";
+    add(path, `${gate}\n\n${files.get(path).bytes}`);
+  }
+  for (const skill of skills) {
+    const path = `skills/${skill}/SKILL.md`;
+    const text = files.get(path).bytes.toString("utf8");
+    const [, metadata, body] = text.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
+    const header = metadata.replace(/^(disable-model-invocation|icon|color):.*\n?/gm, "").trim();
+    const setup = skill === "setup-pstack";
+    const line = "Read the [Codex adapter](../../docs/harness/codex.md) first. " +
+      "It overrides Cursor defaults. Require explicit user approval for publishing, pushes, PRs, merges, deployments and other consequential actions.";
+    const instructions = setup
+      ? "# Setup pstack\n\nAsk for session preferences and summarize them. Keep the active Codex model. Do not write rules or settings.\n"
+      : body.trimStart();
+    const front = setup ? "name: setup-pstack\ndescription: Choose pstack preferences for this Codex session." : header;
+    add(path, `---\n${front}\n---\n\n${line}\n\n${instructions}`);
+    add(`skills/${skill}/agents/openai.yaml`, "policy:\n  allow_implicit_invocation: false\n");
+  }
+  return files;
+}
+
 const rendered = new Map([["README.md", { bytes: Buffer.from(README), executable: false }]]);
 const dangling = [];
-for (const [path, entry] of files) {
-  rendered.set(`${TREE}/${path}`, entry);
-  if (!path.endsWith(".md")) continue;
-  for (const [, href] of entry.bytes.toString("utf8").matchAll(LINK)) {
-    const target = resolve(path, href);
-    if (target && !has(files, target)) dangling.push(`harness/pstack/${TREE}/${path} links to ${href}, which is not in the tree`);
+for (const [tree, files] of [[TREE, render(TREE)], ["codex", codexFiles()]]) {
+  for (const [path, entry] of files) {
+    rendered.set(`${tree}/${path}`, entry);
+    if (!path.endsWith(".md")) continue;
+    for (const [, href] of entry.bytes.toString("utf8").matchAll(LINK)) {
+      const target = resolve(path, href);
+      if (target && !has(files, target)) dangling.push(`harness/pstack/${tree}/${path} links to ${href}, which is not in the tree`);
+    }
   }
 }
 for (const link of dangling) console.log(`FAIL ${link}`);

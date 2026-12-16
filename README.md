@@ -1,5 +1,7 @@
 # Cursor plugins
 
+This fork adds [pstack for Codex](./pstack/docs/harness/codex.md). See the adapter for installation and feature differences.
+
 Official Cursor plugins for popular developer tools, frameworks, and SaaS products. Each plugin is a standalone directory at the repository root with its own `.cursor-plugin/plugin.json` manifest.
 
 ## Plugins
